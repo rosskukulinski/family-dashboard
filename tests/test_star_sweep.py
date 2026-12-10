@@ -6,9 +6,14 @@ from familydash.star_sweep import due, sweep
 
 
 class FakeSky:
-    def __init__(self, ada, max_, fam, fail_family=0):
+    def __init__(self, ada, max_, fam, fail_family=0, die_after_kids=False):
         self.bal = {"10": ada, "11": max_, "12": fam}
         self.fail = fail_family
+        self.die = die_after_kids
+        self.logins = 0
+
+    def login(self):
+        self.logins += 1
 
     def get(self, path):
         if path.endswith("categories"):
@@ -16,6 +21,8 @@ class FakeSky:
         return [{"category_id": int(k), "current_point_balance": v} for k, v in self.bal.items()]
 
     def add_points(self, cid, n):
+        if cid == "12" and self.die:
+            raise SystemExit("process killed")
         if cid == "12" and self.fail:
             self.fail -= 1
             raise RuntimeError("boom")
@@ -44,6 +51,21 @@ def test_family_add_is_retried():
 def test_failure_never_creates_stars_and_is_reported():
     r = run(FakeSky(2, 2, 0, fail_family=3))
     assert not r["ok"] and r["family_added"] == 0 and r["after"] == {"Ada": 0, "Max": 0, "family": 0}
+
+
+def test_logs_in_fresh_before_touching_stars():
+    sky = FakeSky(1, 1, 1)
+    run(sky)
+    assert sky.logins == 1
+
+
+def test_crash_mid_sweep_still_records_what_was_taken():
+    out = {}
+    with pytest.raises(SystemExit):
+        sweep(FakeSky(3, 4, 6, die_after_kids=True), ["Ada", "Max"], "family",
+              sleep=lambda _: None, log=lambda _: None, out=out)
+    assert out["before"] == {"Ada": 3, "Max": 4, "family": 6}
+    assert out["moved"] == {"Ada": 3, "Max": 4} and out["family_added"] == 0
 
 
 def test_missing_profile_raises():

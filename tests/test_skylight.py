@@ -14,6 +14,7 @@ class Fake(BaseHTTPRequestHandler):
     state = None
     tokens_issued = 0
     reject_next_api = 0
+    want_terms = False
     posted = []
 
     def log_message(self, *a):
@@ -53,6 +54,8 @@ class Fake(BaseHTTPRequestHandler):
             f = urllib.parse.parse_qs(body)
             if f.get("password") != ["right"] or f.get("authenticity_token") != ["tok123"]:
                 return self._send(422)
+            if Fake.want_terms:
+                return self._send(302, headers=[("Location", "/auth/terms_acceptance/new")])
             return self._send(302, headers=[("Location", "/oauth/authorize?resume=1")])
         if self.path == "/oauth/token":
             f = urllib.parse.parse_qs(body)
@@ -70,7 +73,7 @@ def server(monkeypatch):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr(skylight, "BASE", f"http://127.0.0.1:{srv.server_address[1]}")
-    Fake.tokens_issued, Fake.reject_next_api, Fake.posted = 0, 0, []
+    Fake.tokens_issued, Fake.reject_next_api, Fake.posted, Fake.want_terms = 0, 0, [], False
     yield
     srv.shutdown()
 
@@ -98,3 +101,9 @@ def test_expired_token_relogs_in_once(server):
 def test_add_points_body(server):
     Skylight("me@example.com", "right", "42").add_points("12", -3)
     assert Fake.posted == [("/api/frames/42/reward_points", {"category_ids": [12], "points": -3})]
+
+
+def test_new_terms_need_accepting(server):
+    Fake.want_terms = True
+    with pytest.raises(SkylightError, match="terms"):
+        Skylight("me@example.com", "right", "42").login()

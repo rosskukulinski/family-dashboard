@@ -84,6 +84,9 @@ class Skylight:
         if r.status != 302:
             raise SkylightError(f"login submit: HTTP {r.status}")
         authorize_url = urllib.parse.urljoin(BASE, r.headers["Location"])
+        if "/terms_acceptance" in urllib.parse.urlparse(authorize_url).path:
+            raise SkylightError("Skylight wants its updated terms accepted: sign in once at "
+                                "ourskylight.com with the dashboard's account and accept them")
 
         r = self._open(opener, authorize_url, headers={**hdr, "Referer": f"{BASE}/auth/session/new"})
         if r.status != 302:

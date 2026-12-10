@@ -21,7 +21,14 @@ from .config import Config
 
 
 def sweep(sky, kids: list[str], family: str, sleep: Callable[[float], None] = time.sleep,
-          log: Callable[[str], None] = print) -> dict:
+          log: Callable[[str], None] = print, out: dict | None = None) -> dict:
+    """Move every kid's stars to `family`. Progress is written into `out` as it happens
+    (before / moved / family_added), so if anything raises the caller still knows exactly
+    which stars were taken and need re-adding."""
+    res = out if out is not None else {}
+    # Fresh token up front: Skylight tokens last ~24h and this runs once a day, so a cached
+    # token can expire between taking the kids' stars and adding them to the family.
+    sky.login()
     ids = {c["attributes"]["label"]: c["id"] for c in sky.get("/api/frames/{f}/categories")["data"]}
     names = kids + [family]
     missing = [n for n in names if n not in ids]
@@ -33,26 +40,30 @@ def sweep(sky, kids: list[str], family: str, sleep: Callable[[float], None] = ti
              for p in sky.get("/api/frames/{f}/reward_points")}
         return {n: b.get(str(ids[n]), 0) for n in names}
 
-    before = balances()
-    taken: dict[str, int] = {}
+    res["before"] = before = balances()
+    res["moved"] = taken = {}
+    res["family_added"] = 0
     for kid in kids:
         n = before[kid]
         if n > 0:
             sky.add_points(ids[kid], -n)
             taken[kid] = n
     total = sum(taken.values())
-    added = 0
     if total:
         for attempt in range(3):
             try:
                 sky.add_points(ids[family], total)
-                added = total
+                res["family_added"] = total
                 break
             except Exception as e:
                 log(f"family add failed (attempt {attempt + 1}): {e}")
                 sleep(10 * (attempt + 1))
-    after = balances()
-    return {"moved": taken, "family_added": added, "before": before, "after": after, "ok": added == total}
+    res["ok"] = res["family_added"] == total
+    try:
+        res["after"] = balances()
+    except Exception as e:  # the move is done (or reported); don't lose the result over this
+        log(f"could not read balances after sweep: {e}")
+    return res
 
 
 def due(now: dt.datetime, at: dt.time, last: str | None) -> bool:
@@ -80,14 +91,19 @@ def run_forever(cfg: Config) -> None:
             state_file.write_text(json.dumps({"last": now.date().isoformat()}))
             entry: dict = {"at": now.isoformat(timespec="seconds"), "kind": "nightly"}
             try:
-                res = sweep(sky, kids, cfg.family_profile, log=log)
-                entry.update(res)
-                log(f"moved {res['moved']} -> {cfg.family_profile} +{res['family_added']}"
-                    + ("" if res["ok"] else "  !! FAMILY ADD FAILED - re-add manually, see sweep-log.jsonl"))
+                sweep(sky, kids, cfg.family_profile, log=log, out=entry)
             except Exception as e:
                 entry["error"] = repr(e)
                 log(f"error: {e!r}")
                 traceback.print_exc()
+            owed = sum(entry.get("moved", {}).values()) - entry.get("family_added", 0)
+            entry["ok"] = "error" not in entry and owed == 0
+            if owed:
+                entry["owed_to_family"] = owed
+                log(f"!! took {entry['moved']} but only added {entry['family_added']} to "
+                    f"{cfg.family_profile}: re-add {owed} stars to {cfg.family_profile} manually")
+            elif "error" not in entry:
+                log(f"moved {entry['moved']} -> {cfg.family_profile} +{entry['family_added']}")
             with open(log_file, "a") as f:
                 f.write(json.dumps(entry) + "\n")
         time.sleep(30)

@@ -12,7 +12,7 @@ requires-python = ">=3.11"
 dependencies = ["playwright>=1.55,<2"]
 
 [project.optional-dependencies]
-dev = ["hypothesis>=6", "pytest>=8", "ruff>=0.6"]
+dev = ["hypothesis>=6", "pytest>=8", "pytest-cov>=5", "ruff>=0.6"]
 
 [project.scripts]
 familydash = "familydash.__main__:main"
@@ -30,6 +30,10 @@ familydash = ["style.css"]
 testpaths = ["tests"]
 markers = ["browser: renders pages in headless Chromium (needs `playwright install chromium`)"]
 addopts = "-ra"
+
+[tool.coverage.run]
+branch = true
+source = ["familydash"]
 
 [tool.ruff]
 line-length = 130

@@ -15,64 +15,128 @@ import traceback
 from pathlib import Path
 
 from .config import Config
+from .render import parse_when
 
 
-def _rel_id(obj: dict, name: str) -> str | None:
-    return (((obj.get("relationships") or {}).get(name) or {}).get("data") or {}).get("id")
+class BadRecord(ValueError):
+    """A record the dashboard can't use. The message names the field, never its contents."""
+
+
+def _field(obj: dict, name: str, *types: type, required: bool = False):
+    """obj[name] if it has one of the expected types; None if it's absent or empty."""
+    value = obj.get(name)
+    if isinstance(value, types):
+        return value
+    if value is None and required:
+        raise BadRecord(f"no {name}")
+    if value or required:
+        raise BadRecord(f"unexpected {type(value).__name__} in {name}")
+    return None
+
+
+def _text(attrs: dict, name: str) -> str | None:
+    return _field(attrs, name, str)
+
+
+def _number(attrs: dict, name: str) -> int | float | None:
+    return _field(attrs, name, int, float)
+
+
+def _attrs(record: dict) -> dict:
+    return _field(record, "attributes", dict, required=True)
+
+
+def _rel_id(record: dict, name: str) -> str | None:
+    rel = _field(_field(record, "relationships", dict) or {}, name, dict) or {}
+    return _field(_field(rel, "data", dict) or {}, "id", str, int)
+
+
+def _time(attrs: dict, name: str, tz, required: bool = False) -> str | None:
+    value = _field(attrs, name, str, required=required)
+    if value or required:
+        try:
+            parse_when(value, tz).astimezone(tz)
+        except (ValueError, OverflowError):
+            raise BadRecord(f"unreadable time in {name}") from None
+    return value
+
+
+def _parse(kind: str, records: list, parse) -> list:
+    """parse() every record, skipping (and logging) the ones it can't use. Raises when the
+    response as a whole is unusable, so that Loader keeps the last good copy."""
+    if not isinstance(records, list):
+        raise ValueError(f"{kind} response is not a list")
+    out = []
+    for r in records:
+        try:
+            if not isinstance(r, dict):
+                raise BadRecord("not an object")
+            out.append(parse(r))
+        except BadRecord as e:
+            rid = r.get("id") if isinstance(r, dict) else None
+            rid = repr(rid)[:40] if isinstance(rid, str | int) else "without id"
+            print(f"skylight: skipped {kind} {rid}: {e}", flush=True)
+    if len(records) > 1 and not out:    # not one odd record: Skylight changed something
+        raise ValueError(f"no usable {kind} in {len(records)} records")
+    return out
 
 
 def build_model(cfg: Config, categories: dict, reward_points: list, chores: dict,
                 rewards: dict, events: dict) -> dict:
-    """Pure transform of raw Skylight responses (JSON:API style) into the model."""
-    cats = {c["id"]: c["attributes"].get("label") for c in categories["data"]}
+    """Pure transform of raw Skylight responses (JSON:API style) into the model. A malformed
+    record is skipped; a malformed response raises."""
+    cats = dict(_parse("category", categories["data"], lambda c: (
+        _field(c, "id", str, int, required=True), _text(_attrs(c), "label"))))
     by_name = {v: k for k, v in cats.items()}
-    points = {str(p["category_id"]): p for p in reward_points}
+    points = dict(_parse("reward_points", reward_points, lambda p: (
+        str(_field(p, "category_id", str, int, required=True)), _number(p, "current_point_balance"))))
 
-    grabs = []
-    for c in chores["data"]:
-        a = c["attributes"]
-        if not a.get("up_for_grabs"):
-            continue
-        done = a.get("status") == "complete"
-        # whoever claimed it is recorded as the "completed_category"
-        grabs.append({"title": a.get("summary") or "", "points": a.get("reward_points") or 0,
-                      "emoji": a.get("emoji_icon"), "done": done,
-                      "who": cats.get(_rel_id(c, "completed_category")) if done else None})
+    def parse_chore(c: dict) -> dict:
+        a = _attrs(c)
+        return {"title": _text(a, "summary") or "", "done": a.get("status") == "complete",
+                "points": _number(a, "reward_points") or 0, "time": _text(a, "start_time"),
+                "position": _number(a, "position"), "emoji": _text(a, "emoji_icon"),
+                "grab": bool(a.get("up_for_grabs")), "category": _rel_id(c, "category"),
+                # whoever claimed an up-for-grabs chore is recorded as the "completed_category"
+                "claimed_by": _rel_id(c, "completed_category")}
+
+    all_chores = _parse("chore", chores["data"], parse_chore)
+    grabs = [{"title": c["title"], "points": c["points"], "emoji": c["emoji"], "done": c["done"],
+              "who": cats.get(c["claimed_by"]) if c["done"] else None} for c in all_chores if c["grab"]]
     grabs.sort(key=lambda g: (g["done"], -g["points"]))
 
     kids = []
     for name in cfg.kids:
         cid = by_name.get(name)
-        mine = [c["attributes"] for c in chores["data"]
-                if not c["attributes"].get("up_for_grabs") and _rel_id(c, "category") == cid]
-        mine.sort(key=lambda a: (a.get("position") is None, a.get("position") or 0))
-        kids.append({
-            "name": name,
-            "stars": (points.get(cid) or {}).get("current_point_balance") if cid else None,
-            "chores": [{"title": a.get("summary") or "", "done": a.get("status") == "complete",
-                        "points": a.get("reward_points") or 0, "time": a.get("start_time"),
-                        "position": a.get("position")} for a in mine],
-        })
+        mine = [c for c in all_chores if cid and not c["grab"] and c["category"] == cid]
+        mine.sort(key=lambda c: (c["position"] is None, c["position"] or 0))
+        kids.append({"name": name, "stars": points.get(cid) if cid else None,
+                     "chores": [{k: c[k] for k in ("title", "done", "points", "time", "position")} for c in mine]})
 
+    def parse_reward(r: dict) -> dict:
+        a = _attrs(r)
+        return {"name": _text(a, "name") or "Reward", "emoji": _text(a, "emoji_icon") or "🎉",
+                "points": _number(a, "point_value") or 0, "redeemed": bool(a.get("redeemed_at")),
+                "category": _rel_id(r, "category")}
+
+    all_rewards = _parse("reward", rewards["data"], parse_reward)
     family = None
     fam_id = by_name.get(cfg.family_profile)
     if fam_id:
-        bal = (points.get(fam_id) or {}).get("current_point_balance") or 0
-        goals = sorted((r["attributes"] for r in rewards["data"]
-                        if _rel_id(r, "category") == fam_id and not r["attributes"].get("redeemed_at")),
-                       key=lambda a: a.get("point_value") or 0)
+        bal = points.get(fam_id) or 0
+        goals = sorted((r for r in all_rewards if r["category"] == fam_id and not r["redeemed"]),
+                       key=lambda r: r["points"])
         # next goal: the cheapest one not yet reached, else the biggest one already reached
-        goal = next((g for g in goals if (g.get("point_value") or 0) > bal), goals[-1] if goals else None)
-        family = {"stars": bal, "goal": goal and {"name": goal.get("name"), "emoji": goal.get("emoji_icon") or "🎉",
-                                                  "points": goal.get("point_value") or 0}}
+        goal = next((g for g in goals if g["points"] > bal), goals[-1] if goals else None)
+        family = {"stars": bal, "goal": goal and {k: goal[k] for k in ("name", "emoji", "points")}}
 
-    evs = []
-    for e in events["data"]:
-        a = e["attributes"]
-        evs.append({"title": a.get("summary") or "(busy)", "start": a["starts_at"], "end": a.get("ends_at"),
-                    "all_day": bool(a.get("all_day")), "location": a.get("location"),
-                    "who": cats.get(_rel_id(e, "category"))})
-    return {"kids": kids, "family": family, "grabs": grabs, "events": evs}
+    def parse_event(e: dict) -> dict:
+        a = _attrs(e)
+        return {"title": _text(a, "summary") or "(busy)", "start": _time(a, "starts_at", cfg.tz, required=True),
+                "end": _time(a, "ends_at", cfg.tz), "all_day": bool(a.get("all_day")),
+                "location": _text(a, "location"), "who": cats.get(_rel_id(e, "category"))}
+
+    return {"kids": kids, "family": family, "grabs": grabs, "events": _parse("event", events["data"], parse_event)}
 
 
 def fetch(sky, cfg: Config, now: dt.datetime) -> dict:

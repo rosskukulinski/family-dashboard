@@ -1,11 +1,27 @@
+# Dependency updates. Every ecosystem runs monthly and folds its minor and
+# patch bumps into one grouped PR; major bumps come one per PR. Each PR must
+# pass ci.yml like any other.
+#
+# The Dockerfile pins Playwright twice (the base image tag and the
+# `pip install playwright==...` line): Dependabot bumps only the image, so
+# finish a docker PR by moving the pip pin to the same version.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    groups:
+      actions:
+        update-types: [minor, patch]
   - package-ecosystem: pip
     directory: /
     schedule: { interval: monthly }
+    groups:
+      python:
+        update-types: [minor, patch]
   - package-ecosystem: docker
     directory: /
     schedule: { interval: monthly }
+    groups:
+      images:
+        update-types: [minor, patch]

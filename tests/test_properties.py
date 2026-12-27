@@ -175,6 +175,83 @@ def test_empty_lists_are_fine():
                             "family": None, "grabs": [], "events": []}
 
 
+class Refreshes:
+    """A Loader whose cache has always expired: each call is a refresh that sees `api`."""
+
+    def __init__(self, data_dir):
+        self.time = 0.0
+        self.cfg = make_cfg(data_dir=data_dir)
+        self.loader = Loader(self.cfg, self, clock=lambda: self.time)
+
+    def get(self, path, params=None):
+        if self.api is None:
+            raise OSError("down")
+        key = path.rsplit("/", 1)[1]
+        return self.api[{"calendar_events": "events"}.get(key, key)]
+
+    def __call__(self, api):
+        self.api = api
+        self.time += self.cfg.skylight_every
+        return self.loader.load(at(9))
+
+
+def footer(data):
+    return build_html(CFG, data, at(9)).split('<div class="foot">')[1].split("</div>")[0]
+
+
+@pytest.fixture
+def refresh(tmp_path):
+    return Refreshes(tmp_path)
+
+
+BAD_EVENT = (("events", 0, ("attributes", "starts_at")), "next Tuesday")
+BAD_CHORE = (("chores", 0, ("attributes",)), None)
+
+
+def test_footer_counts_skipped_records_until_they_are_gone(refresh):
+    assert footer(refresh(API)) == "updated 9:00 am"
+    assert footer(refresh(changed(BAD_EVENT))) == "updated 9:00 am · 1 Skylight item skipped"
+    assert footer(refresh(changed(BAD_EVENT, BAD_CHORE))) == "updated 9:00 am · 2 Skylight items skipped"
+    assert footer(refresh(API)) == "updated 9:00 am"
+
+
+def test_footer_still_counts_skipped_records_while_skylight_is_down(refresh):
+    refresh(changed(BAD_EVENT))
+    for _ in range(2):
+        assert footer(refresh(None)).endswith("showing last data · 1 Skylight item skipped")
+
+
+def test_skipped_record_is_logged_once_until_its_reason_changes(refresh, capsys):
+    def log(api):
+        refresh(api)
+        return capsys.readouterr().out.splitlines()
+
+    unreadable = "skylight: skipped event 'e1': unreadable time in starts_at"
+    assert log(changed(BAD_EVENT)) == [unreadable]
+    assert log(changed(BAD_EVENT)) == []
+    assert log(changed(BAD_EVENT, BAD_CHORE)) == ["skylight: skipped chore '1': no attributes"]
+    assert log(changed((BAD_EVENT[0], None))) == ["skylight: skipped event 'e1': no starts_at"]
+    assert log(API) == []
+    assert log(changed(BAD_EVENT)) == [unreadable]                  # back after being fixed: new again
+
+
+def test_failed_refresh_does_not_make_skipped_records_log_again(refresh, capsys):
+    refresh(changed(BAD_EVENT))
+    refresh(None)
+    capsys.readouterr()
+    refresh(changed(BAD_EVENT))
+    assert capsys.readouterr().out == ""
+
+
+def test_records_that_make_a_response_unusable_are_logged_once(refresh, capsys):
+    refresh(API)
+    renamed = changed(*((("events", i, ("attributes", "starts_at")), REMOVED) for i in range(len(records(API, "events")))))
+    refresh(renamed)
+    assert capsys.readouterr().out.count("skipped event") == len(records(API, "events"))
+    refresh(renamed)
+    assert capsys.readouterr().out == ""
+
+
 def test_loader_keeps_last_good_copy_when_a_response_has_no_data(tmp_path):
     class Sky:
         api = API

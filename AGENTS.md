@@ -32,8 +32,10 @@ KIDS="Ada:#f472b6,Max:#60a5fa" TZ=America/Los_Angeles STAR_SWEEP=on \
 The `roku` job installs the package with `pip install --no-deps -e .`, builds
 the TV app (`PUBLIC_URL=... python -m familydash roku-package app.zip`) and
 compiles it with BrighterScript (`npx -p brighterscript@0 bsc`). The `image`
-job builds the Dockerfile for amd64 and arm64; on `main` it also pushes
-`ghcr.io/rosskukulinski/family-dashboard:latest` and smoke-tests it, and
+job builds the Dockerfile for amd64 and smoke-tests it. On `main` it pushes
+amd64 and arm64 as `sha-…` instead, the `smoke` job tests each on a native
+runner, and `publish` then moves
+`ghcr.io/rosskukulinski/family-dashboard:latest` (both are skipped on PRs).
 `deploy/update.sh` pulls that tag every 15 minutes, so a merged change is on
 the TV within the hour. Don't edit `.github/workflows` or `deploy/` unless the
 issue asks for it.

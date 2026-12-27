@@ -90,7 +90,8 @@ KIDS=Ada,Max TZ=America/Los_Angeles python -m familydash render-once examples/sa
 CI runs lint, unit tests, browser layout tests, a BrightScript compile check of the Roku
 app, and a smoke test that starts the built image and waits for a rendered dashboard
 (`scripts/smoke_image.sh IMAGE` runs the same test locally). Pushes to `main` publish
-`ghcr.io/rosskukulinski/family-dashboard:latest` (amd64 and arm64) once that test passes.
+`ghcr.io/rosskukulinski/family-dashboard:latest` (amd64 and arm64) once that test passes
+natively on both architectures.
 Each run's summary shows the tests' combined coverage per file, with `coverage.json` in the
 `coverage` artifact; it is informational, there is no threshold.
 

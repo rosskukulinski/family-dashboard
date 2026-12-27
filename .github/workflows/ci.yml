@@ -110,7 +110,6 @@ jobs:
         run: scripts/smoke_image.sh "$REF"
 
   smoke:
-    name: smoke (${{ matrix.arch }})
     needs: image
     if: github.event_name != 'pull_request'
     strategy:

@@ -81,7 +81,7 @@ All settings are environment variables — see [`deploy/.env.example`](deploy/.e
 ```sh
 python -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]' && python -m playwright install chromium
-pytest                      # unit + browser layout tests
+pytest                      # unit, property (Hypothesis) + browser layout tests
 ruff check .
 KIDS=Ada,Max TZ=America/Los_Angeles python -m familydash render-once examples/sample.json out.png --at 2026-11-09T09:10:00-08:00
 ```

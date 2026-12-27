@@ -56,8 +56,9 @@ jobs:
       - name: Compile check (BrighterScript)
         run: npx --yes -p brighterscript@0 bsc --rootDir build/roku --createPackage false
 
-  # PRs: build amd64 locally and smoke-test it. main and tags: push both architectures as
-  # sha-… only, smoke-test that, then point :latest / the version at the same digest.
+  # PRs: build amd64 locally and smoke-test it here; smoke and publish are skipped.
+  # main and tags: push both architectures as sha-… only, smoke-test each on its own
+  # hardware (smoke), then point :latest / the version at the same digest (publish).
   image:
     needs: [test, roku]
     runs-on: ubuntu-latest
@@ -66,6 +67,9 @@ jobs:
       packages: write
     env:
       IMAGE: ghcr.io/${{ github.repository }}
+    outputs:
+      ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+      tags: ${{ steps.meta.outputs.tags }}
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-qemu-action@v3
@@ -77,7 +81,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta   # the release tags, applied by the last step
+      - id: meta   # the release tags, applied by the publish job
         if: github.event_name != 'pull_request'
         uses: docker/metadata-action@v5
         with:
@@ -100,18 +104,56 @@ jobs:
           # a PR's cache is only visible to that PR, and exporting it takes minutes
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
       - name: Smoke test the image
+        if: github.event_name == 'pull_request'
         env:
-          # the pushed digest, or on PRs the image just loaded into Docker
-          REF: ${{ github.event_name == 'pull_request' && steps.sha.outputs.tag || format('{0}@{1}', env.IMAGE, steps.build.outputs.digest) }}
+          REF: ${{ steps.sha.outputs.tag }}   # just loaded into Docker
         run: scripts/smoke_image.sh "$REF"
-      - name: Publish the release tags
-        if: github.event_name != 'pull_request'
+
+  smoke:
+    name: smoke (${{ matrix.arch }})
+    needs: image
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false   # always report both architectures
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }   # native: no QEMU
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Smoke test the pushed image
         env:
-          TAGS: ${{ steps.meta.outputs.tags }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          REF: ${{ needs.image.outputs.ref }}   # docker pulls the runner's architecture
+        run: scripts/smoke_image.sh "$REF"
+
+  publish:
+    needs: [image, smoke]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the release tags
+        env:
+          TAGS: ${{ needs.image.outputs.tags }}
+          REF: ${{ needs.image.outputs.ref }}
         run: |
           args=()
           while read -r tag; do [ -z "$tag" ] || args+=(--tag "$tag"); done <<< "$TAGS"
           if [ ${#args[@]} -eq 0 ]; then echo "no release tags for $GITHUB_REF"; exit 0; fi
-          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+          docker buildx imagetools create "${args[@]}" "$REF"
           docker buildx imagetools inspect "${args[1]}"

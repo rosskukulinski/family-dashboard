@@ -10,3 +10,5 @@ data/
 .ruff_cache/
 *.egg-info/
 .hypothesis/
+.coverage
+coverage.json

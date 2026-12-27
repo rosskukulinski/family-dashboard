@@ -82,6 +82,7 @@ All settings are environment variables — see [`deploy/.env.example`](deploy/.e
 python -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]' && python -m playwright install chromium
 pytest                      # unit, property (Hypothesis) + browser layout tests
+pytest --cov --cov-report=term-missing   # the same, with per-file branch coverage
 ruff check .
 KIDS=Ada,Max TZ=America/Los_Angeles python -m familydash render-once examples/sample.json out.png --at 2026-11-09T09:10:00-08:00
 ```
@@ -90,6 +91,8 @@ CI runs lint, unit tests, browser layout tests, a BrightScript compile check of 
 app, and a smoke test that starts the built image and waits for a rendered dashboard
 (`scripts/smoke_image.sh IMAGE` runs the same test locally). Pushes to `main` publish
 `ghcr.io/rosskukulinski/family-dashboard:latest` (amd64 and arm64) once that test passes.
+Each run's summary shows the tests' combined coverage per file, with `coverage.json` in the
+`coverage` artifact; it is informational, there is no threshold.
 
 The Skylight client replays the same login and JSON endpoints Skylight's web app uses
 (there is no public API), so it may break if Skylight changes them. Only reward points

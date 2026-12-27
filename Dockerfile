@@ -9,7 +9,7 @@ WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY familydash ./familydash
 COPY roku ./roku
-RUN pip install --no-cache-dir --break-system-packages playwright==1.55.0 \
+RUN pip install --no-cache-dir --break-system-packages playwright==1.65.2 \
  && pip install --no-cache-dir --break-system-packages --no-deps . \
  && mkdir -p /data /www && chown pwuser:pwuser /data /www
 

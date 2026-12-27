@@ -111,6 +111,8 @@ jobs:
 
   smoke:
     name: smoke (${{ matrix.arch }})
+    needs: image
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false   # always report both architectures
       matrix:
@@ -130,15 +132,15 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Smoke test the pushed image
         env:
-          REF: ghcr.io/rosskukulinski/family-dashboard@sha256:30cc63cb5841aef51125910de6652e8ff1d773831d7c0dfd93edaaf67cddecc7   # docker pulls the runner's architecture
+          REF: ${{ needs.image.outputs.ref }}   # docker pulls the runner's architecture
         run: scripts/smoke_image.sh "$REF"
 
   publish:
-    needs: smoke
-    services: { registry: { image: "registry:2", ports: ["5000:5000"] } }
+    needs: [image, smoke]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
-      packages: read
+      packages: write
     steps:
       - uses: docker/login-action@v3
         with:
@@ -147,10 +149,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the release tags
         env:
-          TAGS: |
-            localhost:5000/family-dashboard:latest
-            localhost:5000/family-dashboard:1.2.3
-          REF: ghcr.io/rosskukulinski/family-dashboard@sha256:30cc63cb5841aef51125910de6652e8ff1d773831d7c0dfd93edaaf67cddecc7
+          TAGS: ${{ needs.image.outputs.tags }}
+          REF: ${{ needs.image.outputs.ref }}
         run: |
           args=()
           while read -r tag; do [ -z "$tag" ] || args+=(--tag "$tag"); done <<< "$TAGS"

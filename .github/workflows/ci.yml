@@ -36,14 +36,14 @@ jobs:
         run: |
           { echo "## Test coverage"; coverage report --show-missing --format=markdown; } >> "$GITHUB_STEP_SUMMARY"
           coverage json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage.json
       - name: Render the sample dashboard
         env: { KIDS: "Ada:#f472b6,Max:#60a5fa", TZ: America/Los_Angeles, STAR_SWEEP: "on" }
         run: python -m familydash render-once examples/sample.json sample.png --at 2026-11-09T09:10:00-08:00
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sample-render
           path: sample.png
